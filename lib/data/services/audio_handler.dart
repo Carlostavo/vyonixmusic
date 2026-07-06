@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
@@ -69,6 +70,7 @@ class VyonixAudioHandler extends BaseAudioHandler
   }
 
   Future<void> attachEqualizer() async {
+    if (kIsWeb) return;
     await _equalizerService.attachToSession(_player.androidAudioSessionId ?? 0);
   }
 
@@ -208,6 +210,7 @@ class VyonixAudioHandler extends BaseAudioHandler
   }
 
   Future<Uri?> _notificationArtworkUri(Song song) async {
+    if (kIsWeb) return null;
     if (_artworkUriCache.containsKey(song.id)) {
       return _artworkUriCache[song.id];
     }

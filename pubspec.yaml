@@ -24,6 +24,7 @@ dependencies:
   flutter_animate: ^4.5.2
   palette_generator: ^0.3.3+4
   rxdart: ^0.28.0
+  speech_to_text: ^7.1.0
 
 dependency_overrides:
   on_audio_query_android:
@@ -33,6 +34,27 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/vyonix_icon.png
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: assets/images/vyonix_icon.png
+  min_sdk_android: 21
+  web:
+    generate: true
+    image_path: assets/images/vyonix_icon.png
+    background_color: "#0B0B12"
+    theme_color: "#0B0B12"
+  windows:
+    generate: true
+    image_path: assets/images/vyonix_icon.png
+    icon_size: 256
+  macos:
+    generate: true
+    image_path: assets/images/vyonix_icon.png

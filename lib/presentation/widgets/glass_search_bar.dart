@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:vyonixmusic/presentation/widgets/glass_container.dart';
 
 class GlassSearchBar extends StatefulWidget {
@@ -18,6 +20,10 @@ class GlassSearchBar extends StatefulWidget {
 }
 
 class _GlassSearchBarState extends State<GlassSearchBar> {
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _speechAvailable = false;
+  bool _listening = false;
+
   @override
   void initState() {
     super.initState();
@@ -27,10 +33,85 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
   @override
   void dispose() {
     widget.controller.removeListener(_onTextChanged);
+    _speech.cancel();
     super.dispose();
   }
 
   void _onTextChanged() => setState(() {});
+
+  Future<void> _initSpeech() async {
+    try {
+      _speechAvailable = await _speech.initialize(
+        onStatus: (status) {
+          if (!mounted) return;
+          setState(() => _listening = _speech.isListening);
+        },
+        onError: (_) {
+          if (!mounted) return;
+          setState(() => _listening = false);
+        },
+      );
+      if (mounted) setState(() {});
+    } catch (_) {
+      _speechAvailable = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _toggleVoiceSearch() async {
+    final permission = await Permission.microphone.request();
+    if (!permission.isGranted) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Necesitamos permiso de micrófono para buscar por voz.'),
+        ),
+      );
+      return;
+    }
+
+    if (!_speechAvailable) {
+      await _initSpeech();
+    }
+
+    if (!_speechAvailable) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('El reconocimiento de voz no está disponible en este dispositivo.'),
+        ),
+      );
+      return;
+    }
+
+    if (_speech.isListening) {
+      await _speech.stop();
+      if (mounted) setState(() => _listening = false);
+      return;
+    }
+
+    await _speech.listen(
+      listenOptions: stt.SpeechListenOptions(
+        localeId: 'es_ES',
+        listenMode: stt.ListenMode.search,
+        partialResults: true,
+      ),
+      onResult: (result) {
+        final recognized = result.recognizedWords.trim();
+        if (recognized.isNotEmpty) {
+          widget.controller.text = recognized;
+          widget.controller.selection = TextSelection.collapsed(
+            offset: recognized.length,
+          );
+          widget.onChanged(recognized);
+        }
+      },
+    );
+
+    if (mounted) {
+      setState(() => _listening = true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +146,17 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
                 widget.onChanged('');
               },
             ),
+          IconButton(
+            tooltip: _listening ? 'Detener micrófono' : 'Buscar con voz',
+            icon: Icon(
+              _listening ? Icons.mic_rounded : Icons.mic_none_rounded,
+              size: 20,
+            ),
+            color: _listening
+                ? scheme.secondary
+                : Colors.white.withValues(alpha: 0.7),
+            onPressed: _toggleVoiceSearch,
+          ),
         ],
       ),
     );

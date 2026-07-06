@@ -563,6 +563,8 @@ class _TimedLyricsViewState extends State<_TimedLyricsView> {
   final ScrollController _controller = ScrollController();
   final Map<int, GlobalKey> _lineKeys = {};
   int _currentIndex = -1;
+  bool _syncScheduled = false;
+  int _syncAttempt = 0;
 
   @override
   void initState() {
@@ -586,18 +588,68 @@ class _TimedLyricsViewState extends State<_TimedLyricsView> {
     );
     if (!force && nextIndex == _currentIndex) return;
     _currentIndex = nextIndex;
+    if (_syncScheduled) return;
+    _syncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || _currentIndex < 0 || _currentIndex >= widget.lines.length) return;
-      final key = _lineKeys[_currentIndex];
-      final contextForLine = key?.currentContext;
-      if (contextForLine == null) return;
-      await Scrollable.ensureVisible(
-        contextForLine,
-        alignment: 0.45,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
+      _syncScheduled = false;
+      _syncAttempt = 0;
+      if (!mounted || _currentIndex < 0 || _currentIndex >= widget.lines.length) {
+        return;
+      }
+      await _centerActiveLine();
     });
+  }
+
+  Future<void> _centerActiveLine() async {
+    if (!mounted ||
+        _currentIndex < 0 ||
+        _currentIndex >= widget.lines.length ||
+        !_controller.hasClients) {
+      return;
+    }
+
+    final key = _lineKeys[_currentIndex];
+    final contextForLine = key?.currentContext;
+    if (contextForLine == null) {
+      if (_syncAttempt < 3) {
+        _syncAttempt++;
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        return _centerActiveLine();
+      }
+      return;
+    }
+
+    final box = contextForLine.findRenderObject() as RenderBox?;
+    final listBox = _controller.position.context.storageContext.findRenderObject() as RenderBox?;
+    if (box != null && listBox != null) {
+      final itemTop = box.localToGlobal(Offset.zero, ancestor: listBox).dy;
+      final itemCenter = itemTop + box.size.height / 2;
+      final viewportCenter = listBox.size.height / 2;
+      final target = _controller.offset + (itemCenter - viewportCenter);
+      final clamped = target.clamp(
+        _controller.position.minScrollExtent,
+        _controller.position.maxScrollExtent,
+      );
+      final distance = (clamped - _controller.offset).abs();
+      if (distance > 900) {
+        _controller.jumpTo(clamped);
+      } else {
+        await _controller.animateTo(
+          clamped,
+          duration: const Duration(milliseconds: 360),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      return;
+    }
+
+    await Scrollable.ensureVisible(
+      contextForLine,
+      alignment: 0.5,
+      alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+      duration: const Duration(milliseconds: 360),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override

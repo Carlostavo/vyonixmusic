@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:path/path.dart' as p;
 import 'package:vyonixmusic/core/utils/permission_helper.dart';
@@ -18,6 +19,7 @@ class LibraryRepository {
   OnAudioQuery get audioQuery => _audioQuery;
 
   Future<bool> ensurePermissions() async {
+    if (kIsWeb) return false;
     await PermissionHelper.requestMediaPermissions();
     return PermissionHelper.checkAndRequest(_audioQuery);
   }
@@ -30,15 +32,20 @@ class LibraryRepository {
     final granted = await ensurePermissions();
     if (!granted) return [];
 
-    final rawSongs = await _audioQuery.querySongs(
-      sortType: SongSortType.TITLE,
-      orderType: OrderType.ASC_OR_SMALLER,
-      uriType: UriType.EXTERNAL,
-      ignoreCase: true,
-    );
+    try {
+      final rawSongs = await _audioQuery.querySongs(
+        sortType: SongSortType.TITLE,
+        orderType: OrderType.ASC_OR_SMALLER,
+        uriType: UriType.EXTERNAL,
+        ignoreCase: true,
+      );
 
-    _cachedSongs = rawSongs.map(Song.fromAudioQuery).toList();
-    return _cachedSongs!;
+      _cachedSongs = rawSongs.map(Song.fromAudioQuery).toList();
+      return _cachedSongs!;
+    } catch (_) {
+      _cachedSongs = [];
+      return const [];
+    }
   }
 
   List<Song> filterSongs(List<Song> songs, String query) {
@@ -115,6 +122,7 @@ class LibraryRepository {
   }
 
   Future<Uint8List?> getArtwork(int songId) async {
+    if (kIsWeb) return null;
     try {
       return _audioQuery.queryArtwork(
         songId,
