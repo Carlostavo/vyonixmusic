@@ -3,9 +3,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:vyonixmusic/core/theme/app_colors.dart';
 import 'package:vyonixmusic/presentation/blocs/library/library_bloc.dart';
 import 'package:vyonixmusic/presentation/blocs/library/library_state.dart';
+import 'package:vyonixmusic/presentation/blocs/online_music/online_music_cubit.dart';
+import 'package:vyonixmusic/presentation/blocs/online_music/online_music_state.dart';
 import 'package:vyonixmusic/presentation/blocs/player/player_bloc.dart';
 import 'package:vyonixmusic/presentation/blocs/player/player_state.dart';
 import 'package:vyonixmusic/presentation/blocs/theme/theme_bloc.dart';
+import 'package:vyonixmusic/presentation/blocs/video_library/video_library_cubit.dart';
+import 'package:vyonixmusic/presentation/screens/online_music/online_music_view.dart';
+import 'package:vyonixmusic/presentation/screens/video_library/video_library_view.dart';
 import 'package:vyonixmusic/presentation/screens/theme_settings/theme_settings_screen.dart';
 import 'package:vyonixmusic/presentation/widgets/library_tab_bar.dart';
 import 'package:vyonixmusic/presentation/widgets/mini_player_bar.dart';
@@ -85,9 +90,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                         foreground: Paint()
                                           ..shader = themeProfile.accentGradient
                                               .createShader(
-                                            const Rect.fromLTWH(0, 0, 180, 40),
-                                          ),
-                                        ),
+                                                const Rect.fromLTWH(
+                                                  0,
+                                                  0,
+                                                  180,
+                                                  40,
+                                                ),
+                                              ),
+                                      ),
                                 ),
                               ),
                               IconButton(
@@ -97,7 +107,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 onPressed: () {
                                   Navigator.of(context).push(
                                     MaterialPageRoute<void>(
-                                      builder: (_) => const ThemeSettingsScreen(),
+                                      builder: (_) =>
+                                          const ThemeSettingsScreen(),
                                     ),
                                   );
                                 },
@@ -106,24 +117,44 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Tu biblioteca local',
+                            'Tu biblioteca local y tus fuentes',
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                           const SizedBox(height: 16),
                           GlassSearchBar(
                             controller: _searchController,
-                            onChanged: (query) => context
-                                .read<LibraryBloc>()
-                                .add(LibrarySearchChanged(query)),
+                            hintText: _searchHint(state.activeTab),
+                            onChanged: (query) {
+                              if (state.activeTab == LibraryTab.videos) {
+                                context.read<VideoLibraryCubit>().search(query);
+                              } else if (state.activeTab == LibraryTab.online) {
+                                context.read<OnlineMusicCubit>().search(query);
+                              } else {
+                                context.read<LibraryBloc>().add(
+                                  LibrarySearchChanged(query),
+                                );
+                              }
+                            },
                           ),
                         ],
                       ),
                     ),
                     LibraryTabBar(
                       activeTab: state.activeTab,
-                      onTabChanged: (tab) => context
-                          .read<LibraryBloc>()
-                          .add(LibraryTabChanged(tab)),
+                      onTabChanged: (tab) {
+                        context.read<LibraryBloc>().add(LibraryTabChanged(tab));
+                        if (tab == LibraryTab.videos) {
+                          context.read<VideoLibraryCubit>().loadInitial();
+                        } else if (tab == LibraryTab.online) {
+                          final online = context.read<OnlineMusicCubit>();
+                          if (online.state.status ==
+                              OnlineMusicStatus.initial) {
+                            online.loadInitial(query: _searchController.text);
+                          } else {
+                            online.search(_searchController.text);
+                          }
+                        }
+                      },
                     ),
                     const SizedBox(height: 8),
                     Expanded(child: _buildBody(state)),
@@ -142,79 +173,101 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildBody(LibraryState state) {
+    if (state.activeTab == LibraryTab.videos) {
+      return const VideoLibraryView();
+    }
+    if (state.activeTab == LibraryTab.online) {
+      return const OnlineMusicView();
+    }
     return switch (state.status) {
       LibraryStatus.initial || LibraryStatus.loading => const Center(
-          child: CircularProgressIndicator(color: AppColors.neonCyan),
-        ),
+        child: CircularProgressIndicator(color: AppColors.neonCyan),
+      ),
       LibraryStatus.permissionDenied => _MessageView(
-          title: 'Permisos requeridos',
-          message:
-              'Concede acceso a tu biblioteca musical para escanear canciones locales.',
-          actionLabel: 'Reintentar',
-          onAction: () =>
-              context.read<LibraryBloc>().add(const LibraryRefreshRequested()),
-        ),
+        title: 'Permisos requeridos',
+        message:
+            'Concede acceso a tu biblioteca musical para escanear canciones locales.',
+        actionLabel: 'Reintentar',
+        onAction: () =>
+            context.read<LibraryBloc>().add(const LibraryRefreshRequested()),
+      ),
       LibraryStatus.error => _MessageView(
-          title: 'Error al cargar',
-          message: state.errorMessage ?? 'Ocurrió un error inesperado.',
-          actionLabel: 'Reintentar',
-          onAction: () =>
-              context.read<LibraryBloc>().add(const LibraryRefreshRequested()),
-        ),
+        title: 'Error al cargar',
+        message: state.errorMessage ?? 'Ocurrió un error inesperado.',
+        actionLabel: 'Reintentar',
+        onAction: () =>
+            context.read<LibraryBloc>().add(const LibraryRefreshRequested()),
+      ),
       LibraryStatus.loaded => RefreshIndicator(
-          notificationPredicate: (_) => false,
-          color: AppColors.neonCyan,
-          onRefresh: () async {
-            context.read<LibraryBloc>().add(const LibraryRefreshRequested());
-            await context.read<LibraryBloc>().stream.firstWhere(
-                  (s) => s.status != LibraryStatus.loading,
-                );
-          },
-          child: _buildLibraryContent(state),
-        ),
+        notificationPredicate: (_) => false,
+        color: AppColors.neonCyan,
+        onRefresh: () async {
+          context.read<LibraryBloc>().add(const LibraryRefreshRequested());
+          await context.read<LibraryBloc>().stream.firstWhere(
+            (s) => s.status != LibraryStatus.loading,
+          );
+        },
+        child: _buildLibraryContent(state),
+      ),
     };
   }
 
   Widget _buildLibraryContent(LibraryState state) {
     return switch (state.activeTab) {
       LibraryTab.songs => _SongsTab(
-          songs: state.filteredSongs,
-          onSongTap: _playSong,
-        ),
+        songs: state.filteredSongs,
+        favoriteIds: state.favoriteSongs.map((song) => song.id).toSet(),
+        onSongTap: _playSong,
+      ),
+      LibraryTab.favorites => _SongsTab(
+        songs: state.favoriteSongs,
+        favoriteIds: state.favoriteSongs.map((song) => song.id).toSet(),
+        emptyText: 'No has agregado canciones a tu playlist',
+        onSongTap: _playSong,
+      ),
+      LibraryTab.online => const OnlineMusicView(),
+      LibraryTab.videos => const VideoLibraryView(),
       LibraryTab.albums => _AlbumsTab(
-          albums: state.albums,
-          onAlbumTap: (songs) => _playSong(songs.first, queue: songs),
-        ),
+        albums: state.albums,
+        onAlbumTap: (songs) => _playSong(songs.first, queue: songs),
+      ),
       LibraryTab.artists => _ArtistsTab(
-          artists: state.artists,
-          onArtistTap: (songs) => _playSong(songs.first, queue: songs),
-        ),
+        artists: state.artists,
+        onArtistTap: (songs) => _playSong(songs.first, queue: songs),
+      ),
       LibraryTab.folders => _FoldersTab(
-          folders: state.folders,
-          onFolderTap: (songs) => _playSong(songs.first, queue: songs),
-        ),
+        folders: state.folders,
+        onFolderTap: (songs) => _playSong(songs.first, queue: songs),
+      ),
     };
   }
 
   void _playSong(Song song, {List<Song>? queue}) {
     final libraryState = context.read<LibraryBloc>().state;
     context.read<PlayerBloc>().add(
-          PlayerPlaySong(
-            song,
-            queue: queue ?? libraryState.allSongs,
-          ),
-        );
+      PlayerPlaySong(song, queue: queue ?? libraryState.allSongs),
+    );
   }
+
+  String _searchHint(LibraryTab tab) => switch (tab) {
+    LibraryTab.online => 'Buscar musica en YouTube...',
+    LibraryTab.videos => 'Buscar videos...',
+    _ => 'Buscar canciones, albumes, artistas...',
+  };
 }
 
 class _SongsTab extends StatefulWidget {
   const _SongsTab({
     required this.songs,
+    required this.favoriteIds,
     required this.onSongTap,
+    this.emptyText = 'No se encontraron canciones',
   });
 
   final List<Song> songs;
+  final Set<int> favoriteIds;
   final ValueChanged<Song> onSongTap;
+  final String emptyText;
 
   @override
   State<_SongsTab> createState() => _SongsTabState();
@@ -234,9 +287,9 @@ class _SongsTabState extends State<_SongsTab> {
     if (widget.songs.isEmpty) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
+        children: [
           SizedBox(height: 120),
-          Center(child: Text('No se encontraron canciones')),
+          Center(child: Text(widget.emptyText)),
         ],
       );
     }
@@ -262,10 +315,12 @@ class _SongsTabState extends State<_SongsTab> {
               itemExtent: 88,
               itemBuilder: (context, index) {
                 final song = widget.songs[index];
+                final isFavorite = widget.favoriteIds.contains(song.id);
                 return RepaintBoundary(
                   child: SongListTile(
                     key: ValueKey(song.id),
                     song: song,
+                    isFavorite: isFavorite,
                     onTap: () => widget.onSongTap(song),
                   ),
                 );
@@ -298,7 +353,9 @@ class _AlbumsTab extends StatelessWidget {
             child: const Icon(Icons.album_rounded),
           ),
           title: Text(group.album.name),
-          subtitle: Text('${group.album.artist} · ${group.album.songCount} canciones'),
+          subtitle: Text(
+            '${group.album.artist} · ${group.album.songCount} canciones',
+          ),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => onAlbumTap(group.songs),
         );
@@ -411,7 +468,7 @@ class _FoldersTabState extends State<_FoldersTab> {
         else
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-              sliver: SliverGrid.builder(
+            sliver: SliverGrid.builder(
               itemCount: widget.folders.length,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
@@ -583,9 +640,9 @@ class _FolderGridTile extends StatelessWidget {
                       child: Text(
                         '${group.folder.songCount} canciones',
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                            ),
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
@@ -598,9 +655,9 @@ class _FolderGridTile extends StatelessWidget {
             group.folder.name,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
           ),
         ],
       ),
@@ -627,7 +684,9 @@ class _FolderCoverState extends State<_FolderCover> {
   }
 
   Future<void> _load() async {
-    final bytes = await context.read<LibraryRepository>().getArtwork(widget.song.id);
+    final bytes = await context.read<LibraryRepository>().getArtwork(
+      widget.song.id,
+    );
     if (mounted) setState(() => _artwork = bytes);
   }
 
@@ -639,6 +698,7 @@ class _FolderCoverState extends State<_FolderCover> {
         return AlbumArtWidget(
           songId: widget.song.id,
           artwork: _artwork,
+          artworkUri: widget.song.artworkUri,
           size: size,
           borderRadius: 18,
           elevated: false,

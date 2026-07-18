@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:palette_generator/palette_generator.dart';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:vyonixmusic/core/theme/app_colors.dart';
 import 'package:vyonixmusic/data/models/playback_mode.dart';
 import 'package:vyonixmusic/data/repositories/library_repository.dart';
@@ -32,8 +33,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     AppColors.neonPurple,
     AppColors.backgroundDeep,
   ];
-  double _dragProgress = 0;
-  bool _isDragging = false;
   double _sheetOffsetY = 0;
   bool _showLyrics = false;
 
@@ -52,18 +51,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final song = playerBloc.state.currentSong;
     if (song == null) return;
 
-    final bytes = await libraryRepository.getArtwork(song.id);
+    final bytes = song.isOnline
+        ? null
+        : await libraryRepository.getArtwork(song.id);
     if (!mounted) return;
 
     setState(() => _artwork = bytes);
-    final lyrics = await LyricsRepository().loadLyrics(song);
+    final lyrics = await context.read<LyricsRepository>().loadLyrics(song);
     if (!mounted) return;
     setState(() => _lyrics = lyrics);
 
-    if (bytes != null && themeProfile.useArtworkGradient) {
+    final ImageProvider? paletteImage = bytes != null
+        ? MemoryImage(bytes)
+        : song.artworkUri?.isNotEmpty == true
+        ? NetworkImage(song.artworkUri!)
+        : null;
+    if (paletteImage != null && themeProfile.useArtworkGradient) {
       try {
         final palette = await PaletteGenerator.fromImageProvider(
-          MemoryImage(bytes),
+          paletteImage,
           maximumColorCount: 8,
         );
         final colors = [
@@ -100,6 +106,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       listenWhen: (prev, curr) =>
           prev.currentSong?.id != curr.currentSong?.id ||
           prev.status != curr.status,
+      buildWhen: (prev, curr) =>
+          prev.currentSong?.id != curr.currentSong?.id ||
+          prev.status != curr.status ||
+          prev.duration != curr.duration ||
+          prev.shuffleEnabled != curr.shuffleEnabled ||
+          prev.repeatMode != curr.repeatMode,
       listener: (context, state) {
         final songId = state.currentSong?.id;
         if (songId != null && songId != _lastSongId) {
@@ -117,7 +129,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           );
         }
 
-        final progress = _isDragging ? _dragProgress : state.progress;
         final screenHeight = MediaQuery.sizeOf(context).height;
         final maxDrag = screenHeight * 0.1;
         final revealT = (1 - (_sheetOffsetY / maxDrag)).clamp(0.0, 1.0);
@@ -219,7 +230,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                               Expanded(
                                 child: LayoutBuilder(
                                   builder: (context, constraints) {
-                                    final width = MediaQuery.sizeOf(context).width;
+                                    final width = MediaQuery.sizeOf(
+                                      context,
+                                    ).width;
                                     final artSize = _showLyrics
                                         ? (width * 0.88).clamp(320.0, 520.0)
                                         : (width * 0.62).clamp(196.0, 300.0);
@@ -232,33 +245,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                           primary: themeProfile.primary,
                                           secondary: themeProfile.secondary,
                                           isPlaying:
-                                              state.status == PlayerStatus.playing,
+                                              state.status ==
+                                              PlayerStatus.playing,
                                           onTap: () {
                                             setState(() {
                                               _showLyrics = !_showLyrics;
                                             });
-                                            if (_showLyrics) {
-                                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                                if (mounted) {
-                                                  setState(() {});
-                                                }
-                                              });
-                                            }
                                           },
                                           child: AnimatedSwitcher(
-                                            duration: const Duration(milliseconds: 280),
+                                            duration: const Duration(
+                                              milliseconds: 280,
+                                            ),
                                             switchInCurve: Curves.easeOutCubic,
                                             switchOutCurve: Curves.easeInCubic,
                                             child: _showLyrics
                                                 ? _LyricsPanel(
-                                                    key: const ValueKey('lyrics'),
+                                                    key: const ValueKey(
+                                                      'lyrics',
+                                                    ),
                                                     lyrics: _lyrics,
-                                                    position: state.position,
                                                   )
                                                 : AlbumArtWidget(
                                                     key: const ValueKey('art'),
                                                     songId: song.id,
                                                     artwork: _artwork,
+                                                    artworkUri: song.artworkUri,
                                                     size: artSize,
                                                     borderRadius: 30,
                                                     elevated: true,
@@ -277,53 +288,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                           const SizedBox(height: 10),
                                           const Spacer(),
                                         ],
-                                        _ControlDeck(
-                                          progress: progress,
-                                          position: Duration(
-                                            milliseconds:
-                                                (state.duration.inMilliseconds *
-                                                        progress)
-                                                    .round(),
-                                          ),
-                                          duration: state.duration,
-                                          isPlaying:
-                                              state.status == PlayerStatus.playing,
-                                          shuffleEnabled: state.shuffleEnabled,
-                                          repeatMode: state.repeatMode,
-                                          onProgressChanged: (value) {
-                                            setState(() {
-                                              _isDragging = true;
-                                              _dragProgress = value;
-                                            });
-                                          },
-                                          onProgressChangeEnd: (value) {
-                                            final position = Duration(
-                                              milliseconds:
-                                                  (state.duration.inMilliseconds *
-                                                          value)
-                                                      .round(),
-                                            );
-                                            context.read<PlayerBloc>().add(
-                                              PlayerSeek(position),
-                                            );
-                                            setState(() => _isDragging = false);
-                                          },
-                                          onPlayPause: () => context
-                                              .read<PlayerBloc>()
-                                              .add(const PlayerTogglePlayPause()),
-                                          onPrevious: () => context
-                                              .read<PlayerBloc>()
-                                              .add(const PlayerSkipPrevious()),
-                                          onNext: () => context
-                                              .read<PlayerBloc>()
-                                              .add(const PlayerSkipNext()),
-                                          onToggleShuffle: () => context
-                                              .read<PlayerBloc>()
-                                              .add(const PlayerToggleShuffle()),
-                                          onCycleRepeat: () => context
-                                              .read<PlayerBloc>()
-                                              .add(const PlayerCycleRepeat()),
-                                        ),
+                                        const _ReactiveControlDeck(),
                                       ],
                                     );
                                   },
@@ -507,14 +472,9 @@ class _AlbumHeroFrame extends StatelessWidget {
 }
 
 class _LyricsPanel extends StatelessWidget {
-  const _LyricsPanel({
-    super.key,
-    required this.lyrics,
-    required this.position,
-  });
+  const _LyricsPanel({super.key, required this.lyrics});
 
   final LyricResult lyrics;
-  final Duration position;
 
   @override
   Widget build(BuildContext context) {
@@ -534,9 +494,14 @@ class _LyricsPanel extends StatelessWidget {
         children: [
           Expanded(
             child: hasTimed
-                ? _TimedLyricsView(
-                    lines: lyrics.lines.cast<LyricLine>(),
-                    position: position,
+                ? BlocSelector<PlayerBloc, PlayerState, int>(
+                    selector: (state) => lyrics.activeIndexAt(state.position),
+                    builder: (context, activeIndex) {
+                      return _TimedLyricsView(
+                        lines: lyrics.lines.cast<LyricLine>(),
+                        activeIndex: activeIndex,
+                      );
+                    },
                   )
                 : _PlainLyricsView(lines: lyrics.lines.cast<String>()),
           ),
@@ -547,159 +512,121 @@ class _LyricsPanel extends StatelessWidget {
 }
 
 class _TimedLyricsView extends StatefulWidget {
-  const _TimedLyricsView({
-    required this.lines,
-    required this.position,
-  });
+  const _TimedLyricsView({required this.lines, required this.activeIndex});
 
   final List<LyricLine> lines;
-  final Duration position;
+  final int activeIndex;
 
   @override
   State<_TimedLyricsView> createState() => _TimedLyricsViewState();
 }
 
 class _TimedLyricsViewState extends State<_TimedLyricsView> {
-  final ScrollController _controller = ScrollController();
-  final Map<int, GlobalKey> _lineKeys = {};
-  int _currentIndex = -1;
-  bool _syncScheduled = false;
-  int _syncAttempt = 0;
+  final ItemScrollController _controller = ItemScrollController();
+  int? _pendingIndex;
+  int? _centeredIndex;
+  bool _scrolling = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _syncToCurrentLine(force: true);
-      }
-    });
+    _scheduleScroll(widget.activeIndex);
   }
 
   @override
   void didUpdateWidget(covariant _TimedLyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncToCurrentLine();
+    if (oldWidget.activeIndex != widget.activeIndex) {
+      _scheduleScroll(widget.activeIndex);
+    }
   }
 
-  void _syncToCurrentLine({bool force = false}) {
-    final nextIndex = widget.lines.lastIndexWhere(
-      (line) => line.timestamp <= widget.position,
-    );
-    if (!force && nextIndex == _currentIndex) return;
-    _currentIndex = nextIndex;
-    if (_syncScheduled) return;
-    _syncScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      _syncScheduled = false;
-      _syncAttempt = 0;
-      if (!mounted || _currentIndex < 0 || _currentIndex >= widget.lines.length) {
-        return;
-      }
-      await _centerActiveLine();
+  void _scheduleScroll(int index) {
+    if (index < 0 || index >= widget.lines.length) return;
+    _pendingIndex = index;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _drainPendingScroll();
     });
   }
 
-  Future<void> _centerActiveLine() async {
-    if (!mounted ||
-        _currentIndex < 0 ||
-        _currentIndex >= widget.lines.length ||
-        !_controller.hasClients) {
+  Future<void> _drainPendingScroll() async {
+    if (_scrolling || !mounted) return;
+    if (!_controller.isAttached) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _drainPendingScroll();
+      });
       return;
     }
-
-    final key = _lineKeys[_currentIndex];
-    final contextForLine = key?.currentContext;
-    if (contextForLine == null) {
-      if (_syncAttempt < 3) {
-        _syncAttempt++;
-        await Future<void>.delayed(const Duration(milliseconds: 40));
-        return _centerActiveLine();
-      }
-      return;
-    }
-
-    final box = contextForLine.findRenderObject() as RenderBox?;
-    final listBox = _controller.position.context.storageContext.findRenderObject() as RenderBox?;
-    if (box != null && listBox != null) {
-      final itemTop = box.localToGlobal(Offset.zero, ancestor: listBox).dy;
-      final itemCenter = itemTop + box.size.height / 2;
-      final viewportCenter = listBox.size.height / 2;
-      final target = _controller.offset + (itemCenter - viewportCenter);
-      final clamped = target.clamp(
-        _controller.position.minScrollExtent,
-        _controller.position.maxScrollExtent,
+    final target = _pendingIndex;
+    if (target == null) return;
+    _pendingIndex = null;
+    _scrolling = true;
+    final distance = (target - (_centeredIndex ?? target)).abs();
+    final durationMs = (280 + distance * 16).clamp(280, 520);
+    try {
+      await _controller.scrollTo(
+        index: target,
+        alignment: 0.42,
+        duration: Duration(milliseconds: durationMs),
+        curve: Curves.easeOutCubic,
       );
-      final distance = (clamped - _controller.offset).abs();
-      if (distance > 900) {
-        _controller.jumpTo(clamped);
-      } else {
-        await _controller.animateTo(
-          clamped,
-          duration: const Duration(milliseconds: 360),
-          curve: Curves.easeOutCubic,
-        );
+      _centeredIndex = target;
+    } finally {
+      _scrolling = false;
+      if (_pendingIndex != null && mounted) {
+        _drainPendingScroll();
       }
-      return;
     }
-
-    await Scrollable.ensureVisible(
-      contextForLine,
-      alignment: 0.5,
-      alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
-      duration: const Duration(milliseconds: 360),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    _syncToCurrentLine();
-
-    return Scrollbar(
-      controller: _controller,
-      thumbVisibility: true,
-      child: ListView.separated(
-        controller: _controller,
-        physics: const BouncingScrollPhysics(),
-        itemCount: widget.lines.length,
-        separatorBuilder: (context, _) => const SizedBox(height: 10),
-        itemBuilder: (context, index) {
-          final line = widget.lines[index];
-          final active = index == _currentIndex;
-          return Container(
-            key: _lineKeys.putIfAbsent(index, () => GlobalKey()),
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 200),
-              opacity: active ? 1 : 0.42,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-                decoration: BoxDecoration(
-                  color: active
-                      ? Colors.white.withValues(alpha: 0.06)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Text(
-                  line.text,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: active ? Colors.white : Colors.white70,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                        height: 1.25,
-                      ),
-                ),
+    final initialIndex = widget.activeIndex.clamp(0, widget.lines.length - 1);
+    return ScrollablePositionedList.separated(
+      itemScrollController: _controller,
+      initialScrollIndex: initialIndex,
+      initialAlignment: 0.42,
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.symmetric(vertical: 64),
+      itemCount: widget.lines.length,
+      separatorBuilder: (context, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final line = widget.lines[index];
+        final active = index == widget.activeIndex;
+        return RepaintBoundary(
+          key: ValueKey(line.timestamp.inMilliseconds),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 12),
+            decoration: BoxDecoration(
+              color: active
+                  ? Colors.white.withValues(alpha: 0.075)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: InkWell(
+              onTap: () =>
+                  context.read<PlayerBloc>().add(PlayerSeek(line.timestamp)),
+              child: AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                style:
+                    (Theme.of(context).textTheme.titleMedium ??
+                            const TextStyle())
+                        .copyWith(
+                          color: active ? Colors.white : Colors.white60,
+                          fontWeight: active
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          height: 1.28,
+                        ),
+                child: Text(line.text),
               ),
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -716,9 +643,9 @@ class _PlainLyricsView extends StatelessWidget {
         child: Text(
           'No se encontraron letras para este tema',
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                color: Colors.white70,
-              ),
+          style: Theme.of(
+            context,
+          ).textTheme.bodyLarge?.copyWith(color: Colors.white70),
         ),
       );
     }
@@ -731,9 +658,9 @@ class _PlainLyricsView extends StatelessWidget {
         return Text(
           lines[index],
           style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                color: Colors.white.withValues(alpha: 0.88),
-                height: 1.35,
-              ),
+            color: Colors.white.withValues(alpha: 0.88),
+            height: 1.35,
+          ),
         );
       },
     );
@@ -773,6 +700,66 @@ class _CompactTrackInfo extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ReactiveControlDeck extends StatefulWidget {
+  const _ReactiveControlDeck();
+
+  @override
+  State<_ReactiveControlDeck> createState() => _ReactiveControlDeckState();
+}
+
+class _ReactiveControlDeckState extends State<_ReactiveControlDeck> {
+  bool _isDragging = false;
+  double _dragProgress = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<PlayerBloc, PlayerState>(
+      buildWhen: (previous, current) =>
+          previous.position != current.position ||
+          previous.duration != current.duration ||
+          previous.status != current.status ||
+          previous.shuffleEnabled != current.shuffleEnabled ||
+          previous.repeatMode != current.repeatMode,
+      builder: (context, state) {
+        final progress = _isDragging ? _dragProgress : state.progress;
+        final displayPosition = Duration(
+          milliseconds: (state.duration.inMilliseconds * progress).round(),
+        );
+        return _ControlDeck(
+          progress: progress,
+          position: displayPosition,
+          duration: state.duration,
+          isPlaying: state.status == PlayerStatus.playing,
+          shuffleEnabled: state.shuffleEnabled,
+          repeatMode: state.repeatMode,
+          onProgressChanged: (value) {
+            setState(() {
+              _isDragging = true;
+              _dragProgress = value;
+            });
+          },
+          onProgressChangeEnd: (value) {
+            final position = Duration(
+              milliseconds: (state.duration.inMilliseconds * value).round(),
+            );
+            context.read<PlayerBloc>().add(PlayerSeek(position));
+            setState(() => _isDragging = false);
+          },
+          onPlayPause: () =>
+              context.read<PlayerBloc>().add(const PlayerTogglePlayPause()),
+          onPrevious: () =>
+              context.read<PlayerBloc>().add(const PlayerSkipPrevious()),
+          onNext: () => context.read<PlayerBloc>().add(const PlayerSkipNext()),
+          onToggleShuffle: () =>
+              context.read<PlayerBloc>().add(const PlayerToggleShuffle()),
+          onCycleRepeat: () =>
+              context.read<PlayerBloc>().add(const PlayerCycleRepeat()),
+        );
+      },
     );
   }
 }

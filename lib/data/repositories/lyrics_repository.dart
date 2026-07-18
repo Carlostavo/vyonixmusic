@@ -5,7 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:vyonixmusic/data/models/song.dart';
 
 class LyricsRepository {
-  LyricsRepository({HttpClient? httpClient}) : _httpClient = httpClient ?? HttpClient();
+  LyricsRepository({HttpClient? httpClient})
+    : _httpClient = httpClient ?? HttpClient();
 
   final HttpClient _httpClient;
   final Map<int, LyricResult> _cache = {};
@@ -55,13 +56,9 @@ class LyricsRepository {
 
   Future<LyricResult> _loadRemoteLyrics(Song song) async {
     try {
-      final query = Uri.https(
-        'lrclib.net',
-        '/api/search',
-        {
-          'q': '${song.title} ${song.artist}'.trim(),
-        },
-      );
+      final query = Uri.https('lrclib.net', '/api/search', {
+        'q': '${song.title} ${song.artist}'.trim(),
+      });
 
       final searchResponse = await _getJson(query);
       final searchItems = _asList(searchResponse);
@@ -72,13 +69,11 @@ class LyricsRepository {
         orElse: () => searchItems.first,
       );
 
-      final lyricsPayload = match['syncedLyrics'] != null || match['plainLyrics'] != null
+      final lyricsPayload =
+          match['syncedLyrics'] != null || match['plainLyrics'] != null
           ? match
           : await _getJson(
-              Uri.https(
-                'lrclib.net',
-                '/api/get/${_asString(match, ['id'])}',
-              ),
+              Uri.https('lrclib.net', '/api/get/${_asString(match, ['id'])}'),
             );
 
       return _lyricsFromPayload(lyricsPayload);
@@ -111,7 +106,11 @@ class LyricsRepository {
 
     final map = payload.cast<String, dynamic>();
     final synced = _asString(map, const ['syncedLyrics', 'synced_lyrics']);
-    final plain = _asString(map, const ['plainLyrics', 'plain_lyrics', 'lyrics']);
+    final plain = _asString(map, const [
+      'plainLyrics',
+      'plain_lyrics',
+      'lyrics',
+    ]);
 
     if (synced.trim().isNotEmpty) {
       final parsed = _parseTimed(synced);
@@ -140,8 +139,10 @@ class LyricsRepository {
     ]).toLowerCase();
     final durationMs = _asInt(item, const ['duration']);
     final titleOk = title.isEmpty || title.contains(song.title.toLowerCase());
-    final artistOk = artist.isEmpty || artist.contains(song.artist.toLowerCase());
-    final durationOk = durationMs == null ||
+    final artistOk =
+        artist.isEmpty || artist.contains(song.artist.toLowerCase());
+    final durationOk =
+        durationMs == null ||
         (song.duration.inMilliseconds - durationMs).abs() < 15000;
     return titleOk && artistOk && durationOk;
   }
@@ -250,13 +251,28 @@ class LyricResult {
   final bool timed;
 
   bool get isEmpty => lines.isEmpty;
+
+  int activeIndexAt(Duration position) {
+    if (!timed || lines.isEmpty) return -1;
+    final timedLines = lines.cast<LyricLine>();
+    var low = 0;
+    var high = timedLines.length - 1;
+    var result = -1;
+    while (low <= high) {
+      final middle = low + ((high - low) >> 1);
+      if (timedLines[middle].timestamp <= position) {
+        result = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return result;
+  }
 }
 
 class LyricLine {
-  const LyricLine({
-    required this.timestamp,
-    required this.text,
-  });
+  const LyricLine({required this.timestamp, required this.text});
 
   final Duration timestamp;
   final String text;

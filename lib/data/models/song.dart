@@ -11,6 +11,7 @@ class Song extends Equatable {
     required this.duration,
     required this.data,
     this.uri,
+    this.artworkUri,
     this.albumId,
     this.artistId,
     this.track,
@@ -23,6 +24,7 @@ class Song extends Equatable {
   final Duration duration;
   final String data;
   final String? uri;
+  final String? artworkUri;
   final int? albumId;
   final int? artistId;
   final int? track;
@@ -54,17 +56,25 @@ class Song extends Equatable {
   String get searchKey =>
       '${title.toLowerCase()} ${artist.toLowerCase()} ${album.toLowerCase()} ${p.basenameWithoutExtension(data).toLowerCase()}';
 
+  bool get isOnline {
+    final source = uri?.isNotEmpty == true ? uri! : data;
+    final parsed = Uri.tryParse(source);
+    return parsed != null &&
+        (parsed.scheme == 'https' || parsed.scheme == 'http');
+  }
+
   @override
   List<Object?> get props => [
-        id,
-        title,
-        artist,
-        album,
-        duration,
-        data,
-        uri,
-        albumId,
-        artistId,
-        track,
-      ];
+    id,
+    title,
+    artist,
+    album,
+    duration,
+    data,
+    uri,
+    artworkUri,
+    albumId,
+    artistId,
+    track,
+  ];
 }

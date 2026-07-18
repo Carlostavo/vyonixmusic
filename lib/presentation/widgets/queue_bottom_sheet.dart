@@ -98,7 +98,8 @@ class _QueueBottomSheetState extends State<QueueBottomSheet> {
               final displaySongs = currentQueueIndex >= 0
                   ? state.queue.sublist(currentQueueIndex)
                   : List<Song>.from(state.queue);
-              final nextSong = currentQueueIndex >= 0 &&
+              final nextSong =
+                  currentQueueIndex >= 0 &&
                       currentQueueIndex + 1 < state.queue.length
                   ? state.queue[currentQueueIndex + 1]
                   : null;
@@ -153,9 +154,11 @@ class _QueueBottomSheetState extends State<QueueBottomSheet> {
                         itemCount: displaySongs.length,
                         itemBuilder: (context, index) {
                           final song = displaySongs[index];
-                          final playbackIndex =
-                              state.queue.indexWhere((item) => item.id == song.id);
-                          final sourceIndex = state.shuffleEnabled &&
+                          final playbackIndex = state.queue.indexWhere(
+                            (item) => item.id == song.id,
+                          );
+                          final sourceIndex =
+                              state.shuffleEnabled &&
                                   state.queueOrder.isNotEmpty &&
                                   playbackIndex >= 0 &&
                                   playbackIndex < state.queueOrder.length
@@ -164,15 +167,18 @@ class _QueueBottomSheetState extends State<QueueBottomSheet> {
                           final isCurrent = song.id == currentSongId;
                           final isNext = song.id == nextSong?.id;
                           return _QueueTile(
-                            key: _itemKeys.putIfAbsent(song.id, () => GlobalKey()),
+                            key: _itemKeys.putIfAbsent(
+                              song.id,
+                              () => GlobalKey(),
+                            ),
                             song: song,
                             index: index,
                             selected: isCurrent,
                             isNext: isNext,
                             onTap: () {
-                              context
-                                  .read<PlayerBloc>()
-                                  .add(PlayerPlayQueueIndex(sourceIndex));
+                              context.read<PlayerBloc>().add(
+                                PlayerPlayQueueIndex(sourceIndex),
+                              );
                             },
                           );
                         },
@@ -215,15 +221,15 @@ class _QueueTile extends StatelessWidget {
         color: selected
             ? profile.primary.withValues(alpha: 0.18)
             : isNext
-                ? profile.secondary.withValues(alpha: 0.14)
-                : Colors.white.withValues(alpha: 0.04),
+            ? profile.secondary.withValues(alpha: 0.14)
+            : Colors.white.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: selected
               ? profile.secondary.withValues(alpha: 0.75)
               : isNext
-                  ? profile.secondary.withValues(alpha: 0.35)
-                  : Colors.white10,
+              ? profile.secondary.withValues(alpha: 0.35)
+              : Colors.white10,
         ),
       ),
       child: ListTile(
@@ -232,13 +238,16 @@ class _QueueTile extends StatelessWidget {
         leading: Stack(
           clipBehavior: Clip.none,
           children: [
-            _QueueArtwork(songId: song.id, selected: selected),
+            _QueueArtwork(song: song, selected: selected),
             if (selected || isNext)
               Positioned(
                 right: -2,
                 bottom: -2,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: selected
                         ? profile.secondary
@@ -255,9 +264,9 @@ class _QueueTile extends StatelessWidget {
                   child: Text(
                     selected ? 'Ahora' : 'Sig.',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
@@ -268,16 +277,16 @@ class _QueueTile extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                color: selected ? Colors.white : null,
-                fontWeight: selected || isNext ? FontWeight.w700 : null,
-              ),
+            color: selected ? Colors.white : null,
+            fontWeight: selected || isNext ? FontWeight.w700 : null,
+          ),
         ),
         subtitle: Text(
           selected
               ? 'Ahora sonando'
               : isNext
-                  ? 'Siguiente en cola'
-                  : song.artist,
+              ? 'Siguiente en cola'
+              : song.artist,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -289,8 +298,8 @@ class _QueueTile extends StatelessWidget {
               selected
                   ? Icons.equalizer_rounded
                   : isNext
-                      ? Icons.skip_next_rounded
-                      : Icons.drag_indicator_rounded,
+                  ? Icons.skip_next_rounded
+                  : Icons.drag_indicator_rounded,
               color: selected ? profile.secondary : Colors.white30,
               size: 20,
             ),
@@ -307,9 +316,9 @@ class _QueueTile extends StatelessWidget {
 }
 
 class _QueueArtwork extends StatefulWidget {
-  const _QueueArtwork({required this.songId, required this.selected});
+  const _QueueArtwork({required this.song, required this.selected});
 
-  final int songId;
+  final Song song;
   final bool selected;
 
   @override
@@ -328,22 +337,26 @@ class _QueueArtworkState extends State<_QueueArtwork> {
   @override
   void didUpdateWidget(covariant _QueueArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.songId != widget.songId) {
+    if (oldWidget.song.id != widget.song.id) {
       _artwork = null;
       _load();
     }
   }
 
   Future<void> _load() async {
-    final bytes = await context.read<LibraryRepository>().getArtwork(widget.songId);
+    if (widget.song.isOnline) return;
+    final bytes = await context.read<LibraryRepository>().getArtwork(
+      widget.song.id,
+    );
     if (mounted) setState(() => _artwork = bytes);
   }
 
   @override
   Widget build(BuildContext context) {
     return AlbumArtWidget(
-      songId: widget.songId,
+      songId: widget.song.id,
       artwork: _artwork,
+      artworkUri: widget.song.artworkUri,
       size: 48,
       borderRadius: 14,
       animate: widget.selected,

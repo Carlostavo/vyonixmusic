@@ -4,7 +4,7 @@ import 'package:vyonixmusic/data/models/artist.dart';
 import 'package:vyonixmusic/data/models/folder.dart';
 import 'package:vyonixmusic/data/models/song.dart';
 
-enum LibraryTab { songs, albums, artists, folders }
+enum LibraryTab { songs, favorites, online, videos, albums, artists, folders }
 
 enum LibraryStatus { initial, loading, loaded, permissionDenied, error }
 
@@ -14,6 +14,7 @@ class LibraryState extends Equatable {
     this.allSongs = const [],
     this.filteredSongs = const [],
     this.recentSongs = const [],
+    this.favoriteSongs = const [],
     this.albums = const [],
     this.artists = const [],
     this.folders = const [],
@@ -26,6 +27,7 @@ class LibraryState extends Equatable {
   final List<Song> allSongs;
   final List<Song> filteredSongs;
   final List<Song> recentSongs;
+  final List<Song> favoriteSongs;
   final List<AlbumGroup> albums;
   final List<ArtistGroup> artists;
   final List<FolderGroup> folders;
@@ -38,6 +40,7 @@ class LibraryState extends Equatable {
     List<Song>? allSongs,
     List<Song>? filteredSongs,
     List<Song>? recentSongs,
+    List<Song>? favoriteSongs,
     List<AlbumGroup>? albums,
     List<ArtistGroup>? artists,
     List<FolderGroup>? folders,
@@ -50,6 +53,7 @@ class LibraryState extends Equatable {
       allSongs: allSongs ?? this.allSongs,
       filteredSongs: filteredSongs ?? this.filteredSongs,
       recentSongs: recentSongs ?? this.recentSongs,
+      favoriteSongs: favoriteSongs ?? this.favoriteSongs,
       albums: albums ?? this.albums,
       artists: artists ?? this.artists,
       folders: folders ?? this.folders,
@@ -61,17 +65,18 @@ class LibraryState extends Equatable {
 
   @override
   List<Object?> get props => [
-        status,
-        allSongs,
-        filteredSongs,
-        recentSongs,
-        albums,
-        artists,
-        folders,
-        searchQuery,
-        activeTab,
-        errorMessage,
-      ];
+    status,
+    allSongs,
+    filteredSongs,
+    recentSongs,
+    favoriteSongs,
+    albums,
+    artists,
+    folders,
+    searchQuery,
+    activeTab,
+    errorMessage,
+  ];
 }
 
 abstract class LibraryEvent extends Equatable {
@@ -109,6 +114,15 @@ class LibraryRefreshRequested extends LibraryEvent {
 
 class LibrarySongPlayed extends LibraryEvent {
   const LibrarySongPlayed(this.song);
+
+  final Song song;
+
+  @override
+  List<Object?> get props => [song];
+}
+
+class LibraryFavoriteToggled extends LibraryEvent {
+  const LibraryFavoriteToggled(this.song);
 
   final Song song;
 

@@ -11,6 +11,7 @@ class AlbumArtWidget extends StatelessWidget {
     super.key,
     required this.songId,
     this.artwork,
+    this.artworkUri,
     this.size = 52,
     this.borderRadius = 14,
     this.elevated = false,
@@ -19,6 +20,7 @@ class AlbumArtWidget extends StatelessWidget {
 
   final int songId;
   final Uint8List? artwork;
+  final String? artworkUri;
   final double size;
   final double borderRadius;
   final bool elevated;
@@ -27,19 +29,41 @@ class AlbumArtWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final profile = context.watch<ThemeBloc>().state.profile;
-    Widget image = artwork != null
-        ? ClipRRect(
-            borderRadius: BorderRadius.circular(borderRadius),
-            child: Image.memory(
-              artwork!,
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => _placeholder(profile),
-            ),
-          )
-        : _placeholder(profile);
+    final remoteArtwork = Uri.tryParse(artworkUri ?? '');
+    final hasRemoteArtwork =
+        remoteArtwork != null &&
+        (remoteArtwork.scheme == 'https' || remoteArtwork.scheme == 'http');
+    final Widget image;
+    if (artwork != null) {
+      image = ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: Image.memory(
+          artwork!,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => _placeholder(profile),
+        ),
+      );
+    } else if (hasRemoteArtwork) {
+      image = ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: Image.network(
+          remoteArtwork.toString(),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          frameBuilder: (context, child, frame, synchronous) =>
+              synchronous || frame != null ? child : _placeholder(profile),
+          errorBuilder: (_, _, _) => _placeholder(profile),
+        ),
+      );
+    } else {
+      image = _placeholder(profile);
+    }
 
     return Container(
       width: size,
@@ -191,10 +215,7 @@ class _CoverOrb extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-      ),
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
 }

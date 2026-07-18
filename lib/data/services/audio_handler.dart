@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:on_audio_query/on_audio_query.dart';
+import 'package:vyonixmusic/data/repositories/favorites_repository.dart';
 import 'package:vyonixmusic/data/models/app_theme_profile.dart';
 import 'package:vyonixmusic/data/models/playback_mode.dart';
 import 'package:vyonixmusic/data/models/song.dart';
 import 'package:vyonixmusic/data/services/equalizer_service.dart';
+import 'package:vyonixmusic/data/services/newpipe_service.dart';
 import 'package:vyonixmusic/presentation/widgets/album_art_widget.dart';
 
 class VyonixAudioHandler extends BaseAudioHandler
@@ -16,21 +19,32 @@ class VyonixAudioHandler extends BaseAudioHandler
   VyonixAudioHandler({
     EqualizerService? equalizerService,
     OnAudioQuery? audioQuery,
-  })  : _equalizerService = equalizerService ?? EqualizerService(),
-        _audioQuery = audioQuery ?? OnAudioQuery() {
+    FavoritesRepository? favoritesRepository,
+    NewPipeService? newPipeService,
+  }) : _equalizerService = equalizerService ?? EqualizerService(),
+       _audioQuery = audioQuery ?? OnAudioQuery(),
+       _favoritesRepository = favoritesRepository ?? FavoritesRepository(),
+       _newPipeService = newPipeService ?? NewPipeService() {
     _init();
   }
 
   final AudioPlayer _player = AudioPlayer();
   final EqualizerService _equalizerService;
   final OnAudioQuery _audioQuery;
+  final FavoritesRepository _favoritesRepository;
+  final NewPipeService _newPipeService;
   final Map<int, Uri?> _artworkUriCache = {};
   final List<Song> _queue = [];
   final List<int> _shuffleOrder = [];
+  final Set<int> _favoriteIds = {};
   PlaybackRepeatMode _repeatMode = PlaybackRepeatMode.off;
   bool _shuffleEnabled = false;
   int _queueIndex = 0;
   int _shufflePosition = 0;
+  SharedPreferences? _prefs;
+
+  static const _prefShuffleEnabled = 'player_shuffle_enabled';
+  static const _prefRepeatMode = 'player_repeat_mode';
 
   AudioPlayer get player => _player;
   List<Song> get songsQueue => List.unmodifiable(_queue);
@@ -42,18 +56,21 @@ class VyonixAudioHandler extends BaseAudioHandler
       _shuffleOrder.map(_effectiveSongAt).toList(growable: false),
     );
   }
+
   List<int> get playbackQueueOrder {
     if (!_shuffleEnabled || _shuffleOrder.isEmpty) {
       return List<int>.generate(_queue.length, (i) => i, growable: false);
     }
     return List<int>.unmodifiable(_shuffleOrder);
   }
+
   PlaybackRepeatMode get repeatMode => _repeatMode;
   bool get shuffleEnabled => _shuffleEnabled;
   int get queueIndex => _queueIndex;
   EqualizerService get equalizerService => _equalizerService;
 
   Future<void> _init() async {
+    _prefs = await SharedPreferences.getInstance();
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
 
@@ -67,6 +84,8 @@ class VyonixAudioHandler extends BaseAudioHandler
     });
 
     await _equalizerService.init();
+    _favoriteIds.addAll(await _favoritesRepository.getFavoriteIds());
+    await _restorePlaybackPreferences();
   }
 
   Future<void> attachEqualizer() async {
@@ -82,9 +101,7 @@ class VyonixAudioHandler extends BaseAudioHandler
     _queue
       ..clear()
       ..addAll(songs);
-    _queueIndex = songs.isEmpty
-        ? 0
-        : startIndex.clamp(0, songs.length - 1);
+    _queueIndex = songs.isEmpty ? 0 : startIndex.clamp(0, songs.length - 1);
     _rebuildShuffleOrder(startIndex: _queueIndex);
 
     queue.add(_queue.map(_songToMediaItem).toList());
@@ -130,17 +147,39 @@ class VyonixAudioHandler extends BaseAudioHandler
   }
 
   Future<void> _loadAudioSource(Song song) async {
-    final candidates = <AudioSource>[
-      if (song.data.isNotEmpty)
-        if (song.data.startsWith('content://') || song.data.startsWith('file://'))
-          AudioSource.uri(Uri.parse(song.data))
-        else
-          AudioSource.file(song.data),
-      if (song.uri != null && song.uri!.isNotEmpty)
-        AudioSource.uri(Uri.parse(song.uri!)),
-      if (song.data.isNotEmpty && !song.data.startsWith('content://'))
-        AudioSource.uri(Uri.file(song.data)),
-    ];
+    final locations = <String>{
+      if (song.uri?.trim().isNotEmpty == true) song.uri!.trim(),
+      if (song.data.trim().isNotEmpty) song.data.trim(),
+    };
+
+    for (final location in locations) {
+      if (NewPipeService.isYouTubeUrl(location)) {
+        if (!_newPipeService.isAvailable) {
+          throw StateError(
+            'NewPipe solo esta disponible en Android para reproducir YouTube.',
+          );
+        }
+        final resolved = await _newPipeService.resolveAudioStream(location);
+        final uri = Uri.tryParse(resolved.streamUrl);
+        if (uri == null) {
+          throw StateError('Stream de YouTube invalido.');
+        }
+        await _player.setAudioSource(AudioSource.uri(uri));
+        return;
+      }
+    }
+
+    final candidates = locations
+        .map((location) {
+          final uri = Uri.tryParse(location);
+          final isSupportedUri =
+              uri != null &&
+              const {'http', 'https', 'content', 'file'}.contains(uri.scheme);
+          return isSupportedUri
+              ? AudioSource.uri(uri)
+              : AudioSource.file(location);
+        })
+        .toList(growable: false);
 
     Object? lastError;
     for (final source in candidates) {
@@ -163,6 +202,7 @@ class VyonixAudioHandler extends BaseAudioHandler
     _shuffleEnabled = !_shuffleEnabled;
     _rebuildShuffleOrder(startIndex: _queueIndex);
     _broadcastState();
+    await _savePlaybackPreferences();
   }
 
   void _rebuildShuffleOrder({required int startIndex}) {
@@ -199,17 +239,26 @@ class VyonixAudioHandler extends BaseAudioHandler
       artist: song.artist,
       album: song.album,
       duration: song.duration,
-      extras: {'data': song.data},
+      extras: {
+        'data': song.data,
+        if (song.artworkUri != null) 'artworkUri': song.artworkUri,
+        'online': song.isOnline,
+      },
     );
   }
 
   Future<MediaItem> _songToMediaItemWithArtwork(Song song) async {
-    return _songToMediaItem(song).copyWith(
-      artUri: await _notificationArtworkUri(song),
-    );
+    return _songToMediaItem(
+      song,
+    ).copyWith(artUri: await _notificationArtworkUri(song));
   }
 
   Future<Uri?> _notificationArtworkUri(Song song) async {
+    final remoteArtwork = Uri.tryParse(song.artworkUri ?? '');
+    if (remoteArtwork != null &&
+        (remoteArtwork.scheme == 'https' || remoteArtwork.scheme == 'http')) {
+      return remoteArtwork;
+    }
     if (kIsWeb) return null;
     if (_artworkUriCache.containsKey(song.id)) {
       return _artworkUriCache[song.id];
@@ -229,7 +278,9 @@ class VyonixAudioHandler extends BaseAudioHandler
         return fallback.uri;
       }
 
-      final directory = Directory('${Directory.systemTemp.path}/vyonix_artwork');
+      final directory = Directory(
+        '${Directory.systemTemp.path}/vyonix_artwork',
+      );
       if (!await directory.exists()) {
         await directory.create(recursive: true);
       }
@@ -268,6 +319,8 @@ class VyonixAudioHandler extends BaseAudioHandler
 
   void _broadcastState([PlaybackEvent? _]) {
     final playing = _player.playing;
+    final song = currentSong;
+    final isFavorite = song != null && _favoriteIds.contains(song.id);
     final processingState = const {
       ProcessingState.idle: AudioProcessingState.idle,
       ProcessingState.loading: AudioProcessingState.loading,
@@ -281,6 +334,13 @@ class VyonixAudioHandler extends BaseAudioHandler
         controls: [
           MediaControl.skipToPrevious,
           if (playing) MediaControl.pause else MediaControl.play,
+          MediaControl.custom(
+            androidIcon: isFavorite
+                ? 'drawable/ic_star_24'
+                : 'drawable/ic_star_border_24',
+            label: isFavorite ? 'Quitar de favoritos' : 'Agregar a favoritos',
+            name: 'favorite',
+          ),
           MediaControl.skipToNext,
           MediaControl.stop,
         ],
@@ -304,6 +364,25 @@ class VyonixAudioHandler extends BaseAudioHandler
     );
   }
 
+  @override
+  Future<dynamic> customAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    if (name == 'favorite') {
+      final song = currentSong;
+      if (song != null) {
+        await _favoritesRepository.toggleFavorite(song.id);
+        if (!_favoriteIds.add(song.id)) {
+          _favoriteIds.remove(song.id);
+        }
+        _broadcastState();
+      }
+      return null;
+    }
+    return super.customAction(name, extras);
+  }
+
   AudioServiceRepeatMode _toAudioRepeatMode() {
     return switch (_repeatMode) {
       PlaybackRepeatMode.off => AudioServiceRepeatMode.none,
@@ -313,10 +392,14 @@ class VyonixAudioHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    await _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    await _player.pause();
+  }
 
   @override
   Future<void> stop() async {
@@ -325,7 +408,9 @@ class VyonixAudioHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) async {
+    await _player.seek(position);
+  }
 
   @override
   Future<void> skipToPrevious() async {
@@ -414,11 +499,13 @@ class VyonixAudioHandler extends BaseAudioHandler
       PlaybackRepeatMode.one => PlaybackRepeatMode.off,
     };
     _broadcastState();
+    await _savePlaybackPreferences();
   }
 
   Future<void> setPlaybackRepeatMode(PlaybackRepeatMode mode) async {
     _repeatMode = mode;
     _broadcastState();
+    await _savePlaybackPreferences();
   }
 
   Song? get currentSong {
@@ -430,6 +517,24 @@ class VyonixAudioHandler extends BaseAudioHandler
   Future<void> onTaskRemoved() async {
     await stop();
     await super.onTaskRemoved();
+  }
+
+  Future<void> _savePlaybackPreferences() async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+
+    await prefs.setBool(_prefShuffleEnabled, _shuffleEnabled);
+    await prefs.setInt(_prefRepeatMode, _repeatMode.index);
+  }
+
+  Future<void> _restorePlaybackPreferences() async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+
+    _shuffleEnabled = prefs.getBool(_prefShuffleEnabled) ?? false;
+    _repeatMode = PlaybackRepeatMode
+        .values[prefs.getInt(_prefRepeatMode) ?? PlaybackRepeatMode.off.index];
+    _broadcastState();
   }
 
   Future<void> dispose() async {

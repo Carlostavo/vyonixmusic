@@ -41,10 +41,7 @@ class RecentCarousel extends StatelessWidget {
             separatorBuilder: (_, _) => const SizedBox(width: 12),
             itemBuilder: (context, index) {
               final song = songs[index];
-              return _RecentCard(
-                song: song,
-                onTap: () => onSongTap(song),
-              );
+              return _RecentCard(song: song, onTap: () => onSongTap(song));
             },
           ),
         ),
@@ -73,6 +70,7 @@ class _RecentCardState extends State<_RecentCard> {
   }
 
   Future<void> _loadArtwork() async {
+    if (widget.song.isOnline) return;
     final repo = context.read<LibraryRepository>();
     final bytes = await repo.getArtwork(widget.song.id);
     if (mounted) setState(() => _artwork = bytes);
@@ -102,6 +100,7 @@ class _RecentCardState extends State<_RecentCard> {
             AlbumArtWidget(
               songId: widget.song.id,
               artwork: _artwork,
+              artworkUri: widget.song.artworkUri,
               size: 116,
               borderRadius: 16,
             ),
@@ -110,7 +109,9 @@ class _RecentCardState extends State<_RecentCard> {
               widget.song.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 14),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontSize: 14),
             ),
             Text(
               widget.song.artist,

@@ -1,12 +1,16 @@
 package com.example.vyonixmusic
 
+import android.app.PictureInPictureParams
 import android.media.audiofx.Equalizer
+import android.os.Build
+import android.util.Rational
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.example.vyonixmusic/equalizer"
+    private val pipChannelName = "com.example.vyonixmusic/video_pip"
     private var equalizer: Equalizer? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -59,6 +63,26 @@ class MainActivity : AudioServiceActivity() {
                         equalizer?.release()
                         equalizer = null
                         result.success(true)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, pipChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "enter" -> {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val width = call.argument<Int>("width") ?: 16
+                        val height = call.argument<Int>("height") ?: 9
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(width.coerceAtLeast(1), height.coerceAtLeast(1)))
+                            .build()
+                        result.success(enterPictureInPictureMode(params))
                     }
 
                     else -> result.notImplemented()

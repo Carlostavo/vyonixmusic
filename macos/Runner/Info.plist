@@ -26,6 +26,8 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Vyonix necesita acceso a tus videos locales para mostrarlos y reproducirlos.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

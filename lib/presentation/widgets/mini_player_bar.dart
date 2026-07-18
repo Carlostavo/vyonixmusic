@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:vyonixmusic/core/theme/app_colors.dart';
+import 'package:vyonixmusic/data/models/song.dart';
 import 'package:vyonixmusic/data/repositories/library_repository.dart';
 import 'package:vyonixmusic/presentation/blocs/player/player_bloc.dart';
 import 'package:vyonixmusic/presentation/blocs/player/player_state.dart';
@@ -29,7 +30,7 @@ class _MiniPlayerBarState extends State<MiniPlayerBar> {
       listenWhen: (prev, curr) => prev.currentSong?.id != curr.currentSong?.id,
       listener: (context, state) {
         if (state.currentSong != null) {
-          _loadArtwork(state.currentSong!.id);
+          _loadArtwork(state.currentSong!);
         }
       },
       builder: (context, state) {
@@ -51,7 +52,8 @@ class _MiniPlayerBarState extends State<MiniPlayerBar> {
               }
             },
             onVerticalDragEnd: (details) {
-              final shouldOpen = _dragDy < -36 || (details.primaryVelocity ?? 0) < -650;
+              final shouldOpen =
+                  _dragDy < -36 || (details.primaryVelocity ?? 0) < -650;
               _dragDy = 0;
               if (shouldOpen) {
                 Navigator.of(context).push(
@@ -63,13 +65,16 @@ class _MiniPlayerBarState extends State<MiniPlayerBar> {
                       return FadeTransition(
                         opacity: animation,
                         child: SlideTransition(
-                          position: Tween<Offset>(
-                            begin: const Offset(0, 0.18),
-                            end: Offset.zero,
-                          ).animate(CurvedAnimation(
-                            parent: animation,
-                            curve: Curves.easeOutCubic,
-                          )),
+                          position:
+                              Tween<Offset>(
+                                begin: const Offset(0, 0.18),
+                                end: Offset.zero,
+                              ).animate(
+                                CurvedAnimation(
+                                  parent: animation,
+                                  curve: Curves.easeOutCubic,
+                                ),
+                              ),
                           child: child,
                         ),
                       );
@@ -93,13 +98,16 @@ class _MiniPlayerBarState extends State<MiniPlayerBar> {
                         return FadeTransition(
                           opacity: animation,
                           child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: const Offset(0, 0.18),
-                              end: Offset.zero,
-                            ).animate(CurvedAnimation(
-                              parent: animation,
-                              curve: Curves.easeOutCubic,
-                            )),
+                            position:
+                                Tween<Offset>(
+                                  begin: const Offset(0, 0.18),
+                                  end: Offset.zero,
+                                ).animate(
+                                  CurvedAnimation(
+                                    parent: animation,
+                                    curve: Curves.easeOutCubic,
+                                  ),
+                                ),
                             child: child,
                           ),
                         );
@@ -107,7 +115,10 @@ class _MiniPlayerBarState extends State<MiniPlayerBar> {
                     ),
                   );
                 },
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 gradient: LinearGradient(
                   colors: [
                     profile.primary.withValues(alpha: 0.22),
@@ -119,6 +130,7 @@ class _MiniPlayerBarState extends State<MiniPlayerBar> {
                     AlbumArtWidget(
                       songId: song.id,
                       artwork: _artwork,
+                      artworkUri: song.artworkUri,
                       size: 48,
                       borderRadius: 12,
                       animate: isPlaying,
@@ -153,17 +165,28 @@ class _MiniPlayerBarState extends State<MiniPlayerBar> {
                     IconButton(
                       tooltip: isPlaying ? 'Pausar' : 'Reproducir',
                       icon: Icon(
-                        isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        isPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
                       ),
                       color: profile.secondary,
-                      onPressed: () =>
-                          context.read<PlayerBloc>().add(const PlayerTogglePlayPause()),
+                      onPressed: () => context.read<PlayerBloc>().add(
+                        const PlayerTogglePlayPause(),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.skip_previous_rounded),
+                      color: AppColors.textSecondary,
+                      onPressed: () => context.read<PlayerBloc>().add(
+                        const PlayerSkipPrevious(),
+                      ),
                     ),
                     IconButton(
                       icon: const Icon(Icons.skip_next_rounded),
                       color: AppColors.textSecondary,
-                      onPressed: () =>
-                          context.read<PlayerBloc>().add(const PlayerSkipNext()),
+                      onPressed: () => context.read<PlayerBloc>().add(
+                        const PlayerSkipNext(),
+                      ),
                     ),
                   ],
                 ),
@@ -175,8 +198,15 @@ class _MiniPlayerBarState extends State<MiniPlayerBar> {
     );
   }
 
-  Future<void> _loadArtwork(int songId) async {
-    final bytes = await context.read<LibraryRepository>().getArtwork(songId);
-    if (mounted) setState(() => _artwork = bytes);
+  Future<void> _loadArtwork(Song song) async {
+    if (song.isOnline) {
+      if (mounted) setState(() => _artwork = null);
+      return;
+    }
+    final bytes = await context.read<LibraryRepository>().getArtwork(song.id);
+    if (mounted &&
+        context.read<PlayerBloc>().state.currentSong?.id == song.id) {
+      setState(() => _artwork = bytes);
+    }
   }
 }
